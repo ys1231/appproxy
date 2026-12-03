@@ -131,12 +131,12 @@ class ProxyConfigData {
     }
   }
 
-  /// 用备份文件的内容覆盖本地配置（还原用）
+  /// 用备份文件增量合并本地配置（还原用）。
   ///
-  /// 覆盖前先校验备份内容：必须是 JSON 数组，且每个元素都是带非空 proxyName 的对象；
-  /// 否则不写文件并返回 false。避免用户选错文件/异常备份导致「还原成功但列表为空」
-  /// 或条目在读取时被静默丢弃。
+  /// 校验备份后按 proxyName 合并：备份覆盖同名条目、备份独有条目追加、
+  /// 本地独有条目保留；本地文件缺失/损坏时直接写备份（等同全新恢复）。
   Future<bool> fromBytes(Uint8List bytes) async{
+    List<dynamic> backup;
     try{
       final decoded = jsonDecode(utf8.decode(bytes));
       if (decoded is! List) {
@@ -150,13 +150,28 @@ class ProxyConfigData {
           return false;
         }
       }
+      backup = decoded;
     }catch(e){
       debugPrint('fromBytes: 备份解析失败 $e');
       return false;
     }
+
     final file = await _localFile;
     try{
-      file.writeAsBytesSync(bytes);
+      // 本地读不出（缺失/损坏）时按空表处理，结果 = 备份内容
+      final local = (await readProxyConfig()) ?? <Map<String, dynamic>>[];
+      final merged = <Map<String, dynamic>>[...local];
+      for (final item in backup) {
+        final entry = Map<String, dynamic>.from(item as Map);
+        final name = (entry['proxyName'] ?? '').toString();
+        final index = merged.indexWhere((e) => e['proxyName'] == name);
+        if (index >= 0) {
+          merged[index] = entry; // 同名：备份覆盖本地
+        } else {
+          merged.add(entry); // 备份独有：追加
+        }
+      }
+      file.writeAsStringSync(jsonEncode(merged));
       return true;
     }catch(e){
       debugPrint(e.toString());
