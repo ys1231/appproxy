@@ -77,9 +77,7 @@ class _AppSettingsState extends State<AppSettings> {
   /// 构建设置页：主题/语言/MCP/更新/Wi-Fi/eBPF/备份还原/关于 各分区自上而下排列
   @override
   Widget build(BuildContext context) {
-    if (_isEnableDarkMode) {
-      context.read<ThemeBloc>().add(SetThemeEvent(ThemeMode.dark));
-    }
+    // 主题初值由 main() 启动时回读，切换由开关 onChanged 派发
     sMsg = ScaffoldMessenger.of(context);
     return Scaffold(
       appBar: AppBar(
@@ -173,6 +171,8 @@ class _AppSettingsState extends State<AppSettings> {
               onTap: () {
                 setState(() {
                   _isSwitchZh = !_isSwitchZh;
+                  // 行点击与 Switch 一样要落盘，否则重启回退
+                  AppSetings.setCnOrEn(_isSwitchZh);
                   if (_isSwitchZh) {
                     context.read<LanguageBloc>().add(SetLanguageEvent(const Locale('zh', 'CN')));
                   } else {
@@ -254,7 +254,14 @@ class _AppSettingsState extends State<AppSettings> {
                           Center(
                             child: TextButton(
                                 onPressed: () {
-                                  var port = int.parse(portController.text);
+                                  // 非法端口不弹未捕获异常，提示后留在弹窗里让用户改
+                                  final port = int.tryParse(portController.text);
+                                  if (port == null || port < 1 || port > 65535) {
+                                    sMsg.showSnackBar(SnackBar(
+                                        content: Text('MCP PORT: ${portController.text} 无效（1-65535）'),
+                                        backgroundColor: Colors.purple.withValues(alpha: 0.4)));
+                                    return;
+                                  }
                                   var auth = passController.text;
                                   debugPrint(
                                       'update MCP PORT:${portController.text} AUTH:${passController.text}');

@@ -1,3 +1,4 @@
+import 'package:appproxy/data/common.dart';
 import 'package:appproxy/events/language/language_bloc.dart';
 import 'package:appproxy/events/restore/restore_cubit.dart';
 import 'package:appproxy/ui/app_config_list.dart';
@@ -10,13 +11,18 @@ import 'events/theme/theme_bloc.dart';
 import 'generated/l10n.dart';
 
 
-void main() {
+/// 启动前回读语言/主题偏好作为 bloc 初值，否则重启后与设置页开关显示值矛盾
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final isZh = await AppSetings.getCnOrEn();
+  final isDark = await AppSetings.getEnableDarkMode();
   runApp(MultiBlocProvider(providers: [
     BlocProvider<ThemeBloc>(
-      create: (context) => ThemeBloc(),
+      create: (context) => ThemeBloc(isDark ? ThemeMode.dark : ThemeMode.light),
     ),
     BlocProvider<LanguageBloc>(
-      create: (context) => LanguageBloc(),
+      create: (context) =>
+          LanguageBloc(isZh ? const Locale('zh', 'CN') : const Locale('en', 'US')),
     ),
     BlocProvider<RestoreCubit>(create: (context) => RestoreCubit())
   ], child: const MyApp()));
@@ -61,9 +67,7 @@ class MyApp extends StatelessWidget {
                     // 设置种子颜色，使用RGBA格式定义颜色
                     // RGBA(149, 0, 255, 1.0) 表示红色为149，绿色为0，蓝色为255，透明度为1.0（完全不透明）
                     seedColor: const Color.fromRGBO(149, 0, 255, 1.0),
-                    secondary: Colors.transparent, // 可选：设置次要颜色为透明，避免产生额外的颜色
-                    error: Colors.transparent, // 可选：设置错误颜色为透明，避免产生额外的颜色
-                    // 其他颜色也可以根据需要设置为透明或自定义颜色
+                    // secondary/error 不用透明覆盖：Switch 选中轨道与输入框错误提示会不可见
                   ),
                   appBarTheme: const AppBarTheme(centerTitle: true)),
               darkTheme: ThemeData.dark(useMaterial3: true).copyWith( appBarTheme: const AppBarTheme(centerTitle: true)),
@@ -88,6 +92,7 @@ class iyueMainPage extends StatefulWidget {
 
 class _iyueMainPageState extends State<iyueMainPage> {
   int _currentIndex = 0;
+  final GlobalKey<ProxyListHomeState> _proxyListKey = GlobalKey();
 
   late List<Widget> _children;
 
@@ -99,7 +104,7 @@ class _iyueMainPageState extends State<iyueMainPage> {
     // 初始化_children列表，包含首页、配置列表和设置页三个Widget
     _children = <Widget>[
       // 首页Widget
-      const ProxyListHome(),
+      ProxyListHome(key: _proxyListKey),
       // app配置列表
       const AppConfigList(),
       // 设置页面
@@ -121,6 +126,10 @@ class _iyueMainPageState extends State<iyueMainPage> {
           setState(() {
             _currentIndex = index;
           });
+          // 切回列表页时刷新 eBPF 检测缓存（设置页检测通过后徽标立即更新）
+          if (index == 0) {
+            _proxyListKey.currentState?.refreshEbpfState();
+          }
         },
         items: <BottomNavigationBarItem>[
           BottomNavigationBarItem(

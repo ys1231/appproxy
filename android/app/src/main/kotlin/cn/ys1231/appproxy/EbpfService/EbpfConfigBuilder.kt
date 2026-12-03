@@ -31,7 +31,8 @@ import com.google.gson.reflect.TypeToken
  *     ebpfUdpTimeout/ebpfBypassPorts/ebpfHttpUdpAction/ebpfCustomJson）
  *
  * 【贯穿原则：不写进配置 = sing-box 默认值生效】只写用户显式选择的值；
- * sing-box 默认就合理的字段（ipv6=true、bypass_private=true、udp_timeout=5m）一律不写。
+ * sing-box 默认就合理的字段（ipv6=true、udp_timeout=5m）一律不写。
+ * 例外：bypass_private_address 始终显式写出（默认开 → true）。
  *
  * 校验规则：proxyType 仅支持 http/socks5；host 不能为空；port 必须 1-65535；
  * ebpfNetwork / ebpfDataPlane / 高级选项非法值直接抛异常（不做静默映射，避免"配错了却以为生效"）。
@@ -289,7 +290,8 @@ object EbpfConfigBuilder {
         fun buildLocalExtras(): Map<String, JsonElement> {
             val out = mutableMapOf<String, JsonElement>()
             if (ipv6 == "off") out["ipv6"] = gson.toJsonTree(false)
-            if (bypassPrivate == "off") out["bypass_private_address"] = gson.toJsonTree(false)
+            // 始终显式写出：默认开 → true（与 Dart 侧同规则）
+            out["bypass_private_address"] = gson.toJsonTree(bypassPrivate != "off")
             if (bypassPorts.isNotEmpty()) {
                 val singles = JsonArray()
                 val ranges = JsonArray()
@@ -408,8 +410,8 @@ object EbpfConfigBuilder {
          *
          */
         fun buildRouteExtras(outboundTag: String): Map<String, JsonElement> {
-            // dns-local 标签由 buildDnsSection 保证存在（需要时自动补 local），恒可引用
-            val needsBootstrap = dnsRoute == "proxy" || hasProxiedDomainServer()
+            // dns_mode=off 时 dns 段整个省略，dns-local 不存在，不能再引用它
+            val needsBootstrap = capturesDns() && (dnsRoute == "proxy" || hasProxiedDomainServer())
             if (!needsBootstrap) return emptyMap()
             val resolver = JsonObject().apply { addProperty("server", "dns-local") }
             if (dnsRoute == "proxy") resolver.addProperty("detour", outboundTag)
@@ -437,7 +439,15 @@ object EbpfConfigBuilder {
             private val VALID_DNS_STRATEGIES = setOf("ipv4_only", "ipv6_only", "prefer_ipv4")
             private val VALID_DNS_TYPES = setOf("https", "tls", "quic", "udp", "local")
             private val VALID_UDP_TIMEOUTS = setOf("30s", "1m", "5m", "10m")
-            private val PORT_OR_RANGE = Regex("""^\d{1,5}(-\d{1,5})?$""")
+            // 与 Dart 侧 isValidPortOrRange 同规则：端口 1-65535、范围起<=止
+            private fun isValidPortOrRange(p: String): Boolean {
+                val single = Regex("""^\d{1,5}$""").matchEntire(p)
+                if (single != null) return p.toInt() in 1..65535
+                val range = Regex("""^(\d{1,5})-(\d{1,5})$""").matchEntire(p) ?: return false
+                val a = range.groupValues[1].toIntOrNull() ?: return false
+                val b = range.groupValues[2].toIntOrNull() ?: return false
+                return a in 1..65535 && b in 1..65535 && a <= b
+            }
 
             /** 从 MCP 入参解析（非法值一律回落自动，与 Dart fromProxyConfig 一致） */
             fun fromConfig(config: Map<String, Any?>): EbpfAdvancedOptions {
@@ -479,8 +489,13 @@ object EbpfConfigBuilder {
                     try {
                         val arr = JsonParser.parseString(rawPorts).asJsonArray
                         for (item in arr) {
-                            val p = item.asString.trim()
-                            if (p.matches(PORT_OR_RANGE)) ports.add(p)
+                            // 坏条目跳过即可，别让整列表被丢弃
+                            try {
+                                val p = item.asString.trim()
+                                if (isValidPortOrRange(p)) ports.add(p)
+                            } catch (e: Exception) {
+                                Log.w(TAG, "ebpfBypassPorts 跳过非法条目: $item")
+                            }
                         }
                     } catch (e: Exception) {
                         Log.w(TAG, "EbpfAdvancedOptions: ebpfBypassPorts 解析失败: ${e.message}")

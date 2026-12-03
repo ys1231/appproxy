@@ -510,7 +510,7 @@ class CardCheckboxState extends State<CardCheckbox> {
           widget.isSelected = newValue;
         });
         // 如果需要，这里可以处理选中项的变化逻辑
-        debugPrint("index:$widget.index,newValue:$newValue");
+        debugPrint("checkbox newValue:$newValue");
       },
     );
   }

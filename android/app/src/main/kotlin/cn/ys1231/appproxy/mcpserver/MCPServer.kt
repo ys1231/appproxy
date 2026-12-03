@@ -81,8 +81,10 @@ import kotlinx.serialization.json.putJsonObject
  * ─────────────────────────────────────────────────────────────────────────
  */
 class MCPServer private constructor(
-    val context: Context,
+    context: Context,
 ) {
+    // 单例只持 applicationContext，避免挂住旧 Activity/FlutterEngine
+    private val appContext: Context = context.applicationContext
     companion object {
         @Volatile
         private var instance: MCPServer? = null
@@ -112,14 +114,32 @@ class MCPServer private constructor(
      * eBPF(sing-box) 引擎控制器。
      * 工具调用里传 `proxyEngine = "ebpf"` 时走它；不传/传 tun2socks 时行为与原来完全一致。
      */
-    private val ebpfController: EbpfProxyController by lazy { EbpfProxyController(context) }
+    private val ebpfController: EbpfProxyController by lazy { EbpfProxyController(appContext) }
 
     /** 当前是否有引擎在运行（两个引擎互斥，用于「已在运行」判断） */
     private fun anyEngineRunning(): Boolean {
         // 两个引擎各自探测，任何一个抛异常都当作"没在跑"，不影响另一个的判断
         val vpn = try { vpnController?.getVpnStatus() == true } catch (e: Exception) { false }
-        val ebpf = try { ebpfController.getStatus() } catch (e: Exception) { false }
+        val ebpf = try { runOnIo { ebpfController.getStatus() } } catch (e: Exception) { false }
         return vpn || ebpf
+    }
+
+    /** root 命令挪后台线程执行、当前线程等结果（工具回调在 Ktor 请求线程上） */
+    private fun <T> runOnIo(block: () -> T): T {
+        var result: T? = null
+        var error: Exception? = null
+        val thread = Thread {
+            try {
+                result = block()
+            } catch (e: Exception) {
+                error = e
+            }
+        }
+        thread.start()
+        thread.join()
+        error?.let { throw it }
+        @Suppress("UNCHECKED_CAST")
+        return result as T
     }
 
     /** MCP 会话头：客户端在 initialize 之后，后续请求都要带上它 */
@@ -135,7 +155,7 @@ class MCPServer private constructor(
         }
 
     /** 监听端口（默认 12345）。同上，setter 打日志 */
-    private var _mcpPort: Int = 0
+    private var _mcpPort: Int = 12345 // 与 Flutter 设置侧默认一致
     private var mcpPort: Int
         get() = _mcpPort
         set(value) {
@@ -430,9 +450,9 @@ class MCPServer private constructor(
 
     /** proxyConfig.json 路径（Flutter 文档目录优先，兼容历史布局）；不存在返回 null */
     private fun proxyConfigFile(): File? = listOf(
-        File(context.getDir("flutter", Context.MODE_PRIVATE), "proxyConfig.json"),
-        File(context.filesDir, "proxyConfig.json"),
-        File(context.dataDir, "proxyConfig.json"),
+        File(appContext.getDir("flutter", Context.MODE_PRIVATE), "proxyConfig.json"),
+        File(appContext.filesDir, "proxyConfig.json"),
+        File(appContext.dataDir, "proxyConfig.json"),
     ).firstOrNull { it.isFile }
 
     /** 读 JSON 对象里的字符串字段；缺失/空串/非标量都返回 null */
@@ -698,7 +718,7 @@ class MCPServer private constructor(
                 val proxyEngine =
                     request.arguments?.get("proxyEngine")?.jsonPrimitive?.content ?: "tun2socks"
                 if (proxyEngine == "ebpf") {
-                    val result = ebpfController.start(config)
+                    val result = runOnIo { ebpfController.start(config) }
                     Log.d(TAG, "start_proxy(ebpf) result: $result")
                     return@addTool CallToolResult(
                         content = listOf(TextContent(result)),
@@ -706,7 +726,7 @@ class MCPServer private constructor(
                     )
                 }
 
-                val intent = VpnService.prepare(context)
+                val intent = VpnService.prepare(appContext)
                 if (intent != null) {
                     return@addTool CallToolResult(
                         content = listOf(
@@ -749,7 +769,10 @@ class MCPServer private constructor(
                 try {
                     Log.d(TAG, "stop_proxy called")
                     val result: String =
-                        if (ebpfController.getStatus()) ebpfController.stop() else vpnController!!.stopVpn()
+                        runOnIo {
+                            if (ebpfController.getStatus()) ebpfController.stop()
+                            else vpnController!!.stopVpn()
+                        }
                     Log.d(TAG, "Proxy stop result: $result")
                     return@addTool CallToolResult(
                         content = listOf(
@@ -802,7 +825,7 @@ class MCPServer private constructor(
         ){
             _ -> try {
             // 一次查询拿全：谁在跑 + engine 名（eBPF 的 getStatus 会跑 root 命令，避免重复调用）
-            val ebpfRunning = ebpfController.getStatus()
+            val ebpfRunning = runOnIo { ebpfController.getStatus() }
             val running = ebpfRunning || vpnController?.getVpnStatus() == true
             // 引擎名仅用于展示/排查；注意"没在跑"时也会给出 tun2socks（默认引擎），
             // 所以调用方判断"有没有在跑"要看 running 的文案，而不是引擎名
@@ -811,7 +834,7 @@ class MCPServer private constructor(
                     content = listOf(
                         TextContent(
                             "${if (running) "Proxy is running" else "Proxy is not running"} (engine=$engine), Current proxy configuration:" +
-                                (if (ebpfRunning) ebpfController.getConfig().toString() else vpnController!!.getVpvConfig().toString())
+                                (if (ebpfRunning) ebpfController.getConfig().toString() else maskSecrets(vpnController!!.getVpvConfig()).toString())
                         )
                     )
                 )
@@ -992,7 +1015,7 @@ class MCPServer private constructor(
                 // （eBPF 是"改配置就重启进程"的模型，所以先 stop 再 start 即可，没有别的通路）
                 val proxyEngine =
                     request.arguments?.get("proxyEngine")?.jsonPrimitive?.content
-                if (ebpfController.getStatus() || proxyEngine == "ebpf") {
+                if (runOnIo { ebpfController.getStatus() } || proxyEngine == "ebpf") {
                     // eBPF 可调项：调用方没传时从 proxyConfig.json 的已有配置继承。
                     // 否则「只改地址/账号」这种局部更新会把 ebpfNetwork/ebpfDataPlane 与高级选项
                     // 重置成生成器默认值：轻则接管范围被悄悄改掉，重则（设备只支持一种数据面）起不来。
@@ -1010,8 +1033,12 @@ class MCPServer private constructor(
                             "network=${argOrStored("ebpfNetwork")} dataPlane=${argOrStored("ebpfDataPlane")}"
                     )
 
+                    // 两引擎互斥：VPN 在跑先停掉
+                    if (vpnController?.getVpnStatus() == true) {
+                        vpnController?.stopVpn()
+                    }
                     // 旧进程先停：否则新进程会和它抢内核附着/端口
-                    if (ebpfController.getStatus()) {
+                    if (runOnIo { ebpfController.getStatus() }) {
                         ebpfController.stop()
                     }
                     val ebpfConfig = buildMap {
@@ -1032,7 +1059,7 @@ class MCPServer private constructor(
                             argOrStored(key)?.let { put(key, it) }
                         }
                     }
-                    val result = ebpfController.start(ebpfConfig)
+                    val result = runOnIo { ebpfController.start(ebpfConfig) }
                     Log.i(TAG, "Proxy(ebpf) update result: $result")
                     return@addTool CallToolResult(
                         content = listOf(TextContent(result)),
@@ -1052,6 +1079,10 @@ class MCPServer private constructor(
                 // setVpnConfig 返回 true = 有字段真的变了、需要重启 VPN 才生效
                 val isRestartMcpServer = vpnController!!.setVpnConfig(config)
                 if (isRestartMcpServer){
+                    // 两引擎互斥：eBPF 在跑先停掉
+                    if (runOnIo { ebpfController.getStatus() }) {
+                        ebpfController.stop()
+                    }
                     // tun2socks 没有热改能力：重启 = 停掉 VPN 服务再按新配置起来
                     vpnController!!.stopVpn()
                     config = vpnController!!.getVpvConfig()!!

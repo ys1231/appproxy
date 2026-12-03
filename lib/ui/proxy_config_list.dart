@@ -2,9 +2,9 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:app_settings/app_settings.dart';
+import 'package:appproxy/data/app_proxy_config_data.dart';
 import 'package:appproxy/data/common.dart';
 import 'package:appproxy/data/ebpf_config_generator.dart';
-import 'package:appproxy/data/ebpf_options.dart';
 import 'package:appproxy/data/ebpf_proxy_data.dart';
 import 'package:appproxy/data/proxy_config_data.dart';
 import 'package:appproxy/events/app_events.dart';
@@ -24,10 +24,10 @@ class ProxyListHome extends StatefulWidget {
 
   /// 创建 State
   @override
-  State<ProxyListHome> createState() => _ProxyListHomeState();
+  State<ProxyListHome> createState() => ProxyListHomeState();
 }
 
-class _ProxyListHomeState extends State<ProxyListHome> {
+class ProxyListHomeState extends State<ProxyListHome> {
   // 配置文件操作类
   final ProxyConfigData _proxyConfigData = ProxyConfigData();
 
@@ -73,6 +73,13 @@ class _ProxyListHomeState extends State<ProxyListHome> {
         });
       }
     });
+  }
+
+  /// 从设置页检测返回后切回本页时刷新徽标（只读缓存，不跑检测）
+  Future<void> refreshEbpfState() async {
+    final support = await EbpfProxyData.getSupportStatus();
+    if (!mounted) return;
+    setState(() => _ebpfSupport = support);
   }
 
   /// 读取 eBPF 检测结果缓存 + 同步运行状态（用于列表徽标与开关回显）
@@ -125,53 +132,37 @@ class _ProxyListHomeState extends State<ProxyListHome> {
     }
   }
 
-  // 在这里处理从 AddProxyButton 返回的数据 添加代理配置到列表
-  void handleConfigData(Map<String, dynamic> data, {bool isAdd = false}) {
-    if (!isAdd && _dataLists.any((item) => item['proxyName'] == data['proxyName'])) {
-      debugPrint("handleConfigData Data already exists in the list, skipping.");
-      return;
-    }
-    if (isAdd) {
-      for (var item in _dataLists) {
-        if (item['proxyName'] == data['proxyName']) {
-          // 编辑保存：**以表单数据整条合并**（含 eBPF 可调项 ebpf*）。
-          // 以前只挑 6 个旧字段拷贝，导致 ebpfNetwork 等新字段被丢掉，
-          // 表现为「设置了仅 TCP，下次进来又变回 TCP+UDP」；
-          // 反过来「改成默认 = 表单不携带该键」时也要先把旧键删掉，
-          // 否则旧的 ebpfDnsMode 等会残留继续生效（改成默认却没变回去）。
-          item.removeWhere((key, _) =>
-              EbpfAdvancedOptions.storageKeys.contains(key) ||
-              key == 'ebpfDataPlane' ||
-              key == 'ebpfNetwork');
-          item.addAll(data);
-          break;
-        }
-      }
-    } else {
-      _dataLists.add(data);
-    }
-    _proxyConfigData.addProxyConfig(_dataLists).then((value) {});
-    // 引擎标记存在设置侧：保存配置后重新读一次，否则列表徽标不会跟着变
-    AppSetings.getEbpfProfiles().then((profiles) {
-      if (!mounted) return;
-      setState(() => _ebpfProfiles = profiles);
-    });
-    setState(() {
-      debugPrint('Received data: $_dataLists _dataLists lenth:${_dataLists.length}');
-    });
+  /// 表单返回后重读文件刷新列表（表单实时写盘，不再经回调合并）
+  void _reloadConfigs() {
+    _iscalled = false;
+    initProxyConfig();
   }
 
   // 删除列表中的代理配置
   Future<void> deletetoProxyConfig(Map<String, dynamic> data) async {
     final name = (data['proxyName'] ?? '').toString();
-    _dataLists.removeWhere((item) => item['proxyName'] == name);
-    await _proxyConfigData.deleteProxyConfig(_dataLists);
+    // 删除正在运行的配置先停引擎，否则列表开关消失后无停止入口
+    if (_isSelectedProxyName == name) {
+      _stopProxy();
+    }
+    // 按名重读-删除-写回：内存列表可能落后于文件
+    await _proxyConfigData.removeProxyConfigByName(name);
     // 配置删除后清理设置侧 eBPF 标记，避免同名配置重新添加时继承旧开关
     await AppSetings.setEbpfProfile(name, false);
     if (!mounted) return;
-    setState(() {
-      debugPrint('delete data: $_dataLists _dataLists lenth:${_dataLists.length} clearEbpf=$name');
-    });
+    _reloadConfigs();
+    debugPrint('delete data: $name clearEbpf=$name');
+  }
+
+  /// 启动前把勾选结果从文件读进内存。只在内存为空且文件有已选内容时补：
+  /// App 配置页勾选即落盘，内存非空说明已同步过，不覆盖。
+  Future<void> _hydrateAppPackages() async {
+    if (appProxyPackageList.getList().isNotEmpty) return;
+    final saved = await AppProxyConfigData("proxyconfig.json").readAppConfig();
+    if (saved.isEmpty) return;
+    for (final entry in saved.entries) {
+      if (entry.value) appProxyPackageList.add(entry.key);
+    }
   }
 
   /// 判断是否 Android 10+（不同系统版本的 Wi-Fi 设置入口不同）
@@ -237,6 +228,9 @@ class _ProxyListHomeState extends State<ProxyListHome> {
         return;
       }
     }
+    // 启动前把勾选结果从文件读进内存：没打开过 App 配置页时内存列表是空的，
+    // 空 = 代理全部 app，范围静默扩大
+    await _hydrateAppPackages();
     final engine = _ebpfProfiles.contains(data["proxyName"]) ? "ebpf" : "tun2socks";
     if (engine == "ebpf") {
       await _startEbpfProxy(data);
@@ -497,10 +491,10 @@ class _ProxyListHomeState extends State<ProxyListHome> {
                   onDoubleTap: () async {
                     await Navigator.push(context,
                         MaterialPageRoute(builder: (BuildContext context) {
-                      return AddProxyWidget(onDataFetched: handleConfigData, onData: c_data);
+                      return AddProxyWidget(onData: c_data);
                     }));
-                    // 从表单返回后同步一次引擎标记（保存逻辑里也会刷新，这里兜底）
                     if (!mounted) return;
+                    _reloadConfigs();
                     final profiles = await AppSetings.getEbpfProfiles();
                     if (!mounted) return;
                     setState(() => _ebpfProfiles = profiles);
@@ -509,7 +503,7 @@ class _ProxyListHomeState extends State<ProxyListHome> {
           },
         );
       }),
-      floatingActionButton: AddProxyButton(onDataFetched: handleConfigData),
+      floatingActionButton: AddProxyButton(onReturn: _reloadConfigs),
       floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
     );
   }
@@ -517,25 +511,21 @@ class _ProxyListHomeState extends State<ProxyListHome> {
 
 // 添加代理按钮
 class AddProxyButton extends StatelessWidget {
-  const AddProxyButton({super.key, required this.onDataFetched});
+  const AddProxyButton({super.key, required this.onReturn});
 
-  // 定义一个回调，用于处理读取到的数据
-  final Function(Map<String, dynamic>, {bool isAdd}) onDataFetched;
+  final VoidCallback onReturn;
 
   /// 构建代理列表（每行：名称 + 引擎徽标 + 开关；长按删除、双击编辑）
   @override
   Widget build(BuildContext context) {
-    // proxyConfigData.readProxyConfig();
     return InkWell(
-        // 点击事件处理函数
-        onTap: () {
-          // 使用Navigator.push 实现页面路由跳转，传入当前上下文context和MaterialPageRoute构建器
-          Navigator.push(
+        onTap: () async {
+          await Navigator.push(
             context,
             MaterialPageRoute(
-                builder: (context) =>
-                    AddProxyWidget(onDataFetched: onDataFetched, onData: const {})),
+                builder: (context) => AddProxyWidget(onData: const {})),
           );
+          onReturn();
         },
         child: Container(
           height: 50.0,

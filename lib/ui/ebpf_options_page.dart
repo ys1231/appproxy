@@ -6,11 +6,7 @@ import 'package:appproxy/data/ebpf_options.dart';
 import 'package:appproxy/generated/l10n.dart';
 
 
-/// eBPF 高级选项页（从添加/修改配置页进入）。
-///
-/// 只负责编辑 [EbpfAdvancedOptions] 并原样返回（pop 时回传），
-/// 不直接写 proxyConfig.json —— 保存动作仍在添加/修改页的「保存」按钮上，
-/// 这样"进了高级页又反悔不保存"的语义与表单其他字段一致。
+/// eBPF 高级选项页：每次变更经 [onChanged] 实时回传调用方持久化，无保存按钮。
 class EbpfAdvancedOptionsPage extends StatefulWidget {
   final EbpfAdvancedOptions initial;
 
@@ -18,10 +14,13 @@ class EbpfAdvancedOptionsPage extends StatefulWidget {
   /// 以及 udp 类型 DNS 服务器能否选"经代理"。
   final String proxyType;
 
+  final ValueChanged<EbpfAdvancedOptions> onChanged;
+
   const EbpfAdvancedOptionsPage({
     super.key,
     required this.initial,
     required this.proxyType,
+    required this.onChanged,
   });
 
   @override
@@ -37,7 +36,7 @@ class _EbpfAdvancedOptionsPageState extends State<EbpfAdvancedOptionsPage> {
   @override
   void initState() {
     super.initState();
-    // 深拷贝一份再编辑：编辑过程不污染调用方手里的那份（只有 pop 回传时才生效）
+    // 深拷贝再编辑，变更经 onChanged 实时回传
     final src = widget.initial;
     _o = EbpfAdvancedOptions(
       dnsMode: src.dnsMode,
@@ -62,26 +61,18 @@ class _EbpfAdvancedOptionsPageState extends State<EbpfAdvancedOptionsPage> {
     super.dispose();
   }
 
+  void _update(VoidCallback mutate) {
+    setState(mutate);
+    widget.onChanged(_o);
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
-    // 各字段编辑时已 setState 写进 [_o]；✓ 按钮把 [_o] 带回给调用方，
-    // 系统返回键/手势 = 放弃修改（不回传，调用方手里的那份保持原值）
-    return PopScope(
-      canPop: true,
-      child: Scaffold(
+    return Scaffold(
         appBar: AppBar(
           title: Text(s.ebpf_adv_title),
           backgroundColor: Theme.of(context).primaryColor,
-          actions: [
-            IconButton(
-              icon: const Icon(Icons.check),
-              onPressed: () {
-                _o.customJson = _customJsonController.text;
-                Navigator.pop(context, _o);
-              },
-            ),
-          ],
         ),
         body: ListView(
           padding: const EdgeInsets.all(12.0),
@@ -92,14 +83,14 @@ class _EbpfAdvancedOptionsPageState extends State<EbpfAdvancedOptionsPage> {
               value: _o.ipv6,
               items: {'': s.ebpf_value_default_on, 'off': s.ebpf_value_off},
               help: s.ebpf_adv_ipv6_help,
-              onChanged: (v) => setState(() => _o.ipv6 = v),
+              onChanged: (v) => _update(() => _o.ipv6 = v),
             ),
             _optionTile(
               label: s.ebpf_adv_bypass_private,
               value: _o.bypassPrivate,
               items: {'': s.ebpf_value_default_on, 'off': s.ebpf_value_off},
               help: s.ebpf_adv_bypass_private_help,
-              onChanged: (v) => setState(() => _o.bypassPrivate = v),
+              onChanged: (v) => _update(() => _o.bypassPrivate = v),
             ),
             _optionTile(
               label: s.ebpf_adv_udp_timeout,
@@ -112,7 +103,7 @@ class _EbpfAdvancedOptionsPageState extends State<EbpfAdvancedOptionsPage> {
                 '10m': '10m',
               },
               help: s.ebpf_adv_udp_timeout_help,
-              onChanged: (v) => setState(() => _o.udpTimeout = v),
+              onChanged: (v) => _update(() => _o.udpTimeout = v),
             ),
             _bypassPortsTile(s),
             _sectionHeader(s.ebpf_adv_sec_dns),
@@ -126,7 +117,7 @@ class _EbpfAdvancedOptionsPageState extends State<EbpfAdvancedOptionsPage> {
                 'off': s.ebpf_adv_dns_mode_off,
               },
               help: s.ebpf_adv_dns_mode_help,
-              onChanged: (v) => setState(() => _o.dnsMode = v),
+              onChanged: (v) => _update(() => _o.dnsMode = v),
             ),
             if (_o.dnsMode != 'off') ...[
               _dnsServersTile(s),
@@ -140,7 +131,7 @@ class _EbpfAdvancedOptionsPageState extends State<EbpfAdvancedOptionsPage> {
                   'ipv6_only': s.ebpf_adv_dns_strategy_v6only,
                 },
                 help: s.ebpf_adv_dns_strategy_help,
-                onChanged: (v) => setState(() => _o.dnsStrategy = v),
+                onChanged: (v) => _update(() => _o.dnsStrategy = v),
               ),
               _optionTile(
                 label: s.ebpf_adv_dns_route,
@@ -150,7 +141,7 @@ class _EbpfAdvancedOptionsPageState extends State<EbpfAdvancedOptionsPage> {
                   'proxy': s.ebpf_adv_dns_route_proxy,
                 },
                 help: s.ebpf_adv_dns_route_help,
-                onChanged: (v) => setState(() => _o.dnsRoute = v),
+                onChanged: (v) => _update(() => _o.dnsRoute = v),
               ),
             ],
             _sectionHeader(s.ebpf_adv_sec_compat),
@@ -163,12 +154,11 @@ class _EbpfAdvancedOptionsPageState extends State<EbpfAdvancedOptionsPage> {
                   'masque': s.ebpf_adv_http_udp_masque,
                 },
                 help: s.ebpf_adv_http_udp_help,
-                onChanged: (v) => setState(() => _o.httpUdpAction = v),
+                onChanged: (v) => _update(() => _o.httpUdpAction = v),
               ),
             _customJsonTile(s),
           ],
         ),
-      ),
     );
   }
 
@@ -256,7 +246,7 @@ class _EbpfAdvancedOptionsPageState extends State<EbpfAdvancedOptionsPage> {
                 children: _o.bypassPorts
                     .map((p) => Chip(
                           label: Text(p, style: const TextStyle(fontSize: 12.0)),
-                          onDeleted: () => setState(() => _o.bypassPorts.remove(p)),
+                          onDeleted: () => _update(() => _o.bypassPorts.remove(p)),
                           materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         ))
                     .toList(),
@@ -298,7 +288,7 @@ class _EbpfAdvancedOptionsPageState extends State<EbpfAdvancedOptionsPage> {
       }
       return;
     }
-    setState(() {
+    _update(() {
       if (!_o.bypassPorts.contains(result)) _o.bypassPorts.add(result);
     });
   }
@@ -372,12 +362,12 @@ class _EbpfAdvancedOptionsPageState extends State<EbpfAdvancedOptionsPage> {
                         ),
                       ],
                       onChanged: (v) {
-                        if (v != null) setState(() => srv.detour = v);
+                        if (v != null) _update(() => srv.detour = v);
                       },
                     ),
                     IconButton(
                       icon: const Icon(Icons.close, size: 18.0),
-                      onPressed: () => setState(() => _o.dnsServers.removeAt(i)),
+                      onPressed: () => _update(() => _o.dnsServers.removeAt(i)),
                     ),
                   ],
                 );
@@ -425,7 +415,7 @@ class _EbpfAdvancedOptionsPageState extends State<EbpfAdvancedOptionsPage> {
                       style: const TextStyle(fontSize: 11.0),
                     ),
                     onChanged: (v) {
-                      setState(() {
+                      _update(() {
                         if (v == true) {
                           if (!selected(p)) _o.dnsServers.add(p.toServer());
                         } else {
@@ -520,7 +510,7 @@ class _EbpfAdvancedOptionsPageState extends State<EbpfAdvancedOptionsPage> {
       return;
     }
     if (_isHttp && type == 'udp' && detour == 'proxy') detour = 'direct';
-    setState(() {
+    _update(() {
       final exists = _o.dnsServers.any((e) => e.type == type && e.server == server);
       if (!exists) {
         _o.dnsServers.add(EbpfDnsServer(type: type, server: server, detour: detour));
@@ -560,8 +550,7 @@ class _EbpfAdvancedOptionsPageState extends State<EbpfAdvancedOptionsPage> {
                 errorText: error,
               ),
               onChanged: (v) {
-                _o.customJson = v;
-                setState(() {}); // 触发即时校验
+                _update(() => _o.customJson = v);
               },
             ),
             Text(s.ebpf_adv_json_help,

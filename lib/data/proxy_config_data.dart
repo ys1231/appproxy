@@ -3,6 +3,8 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'dart:convert';
 
+import 'ebpf_options.dart';
+
 class ProxyConfigData {
 
   // List<Map<String, dynamic>> dataConfiglists = [ ];
@@ -62,7 +64,7 @@ class ProxyConfigData {
         // 旧代码用 assert 判断，debug 包遇到坏数据会直接崩溃
         if (item is Map) {
           final config = Map<String, dynamic>.from(item);
-          if ((config['proxyName'] ?? '').toString().isEmpty) {
+          if ((config['proxyName'] ?? '').toString().trim().isEmpty) {
             continue;
           }
           dataConfiglists.add(config);
@@ -84,6 +86,38 @@ class ProxyConfigData {
       }
       return null;
     }
+  }
+
+  /// 单条配置实时写入：读整表 → 按 proxyName 替换/追加 → 覆盖写回。
+  /// [removeName] 非空时在同一写里删掉旧名条目（新增页改名迁移用，一次写盘避免两步写中间丢数据）。
+  Future<void> upsertProxyConfig(Map<String, dynamic> config,
+      {String? removeName}) async {
+    final name = (config['proxyName'] ?? '').toString();
+    if (name.isEmpty) return;
+    final list = (await readProxyConfig()) ?? <Map<String, dynamic>>[];
+    if (removeName != null && removeName.isNotEmpty) {
+      list.removeWhere((e) => e['proxyName'] == removeName);
+    }
+    final index = list.indexWhere((e) => e['proxyName'] == name);
+    if (index >= 0) {
+      // 先清 ebpf* 键再合并：「改成默认」= 表单不携带该键，旧值必须删掉才生效
+      list[index].removeWhere((key, _) =>
+          EbpfAdvancedOptions.storageKeys.contains(key) ||
+          key == 'ebpfDataPlane' ||
+          key == 'ebpfNetwork');
+      list[index].addAll(Map<String, dynamic>.from(config));
+    } else {
+      list.add(Map<String, dynamic>.from(config));
+    }
+    await addProxyConfig(list);
+  }
+
+  /// 按名称删除单条（列表页删除用；读整表再写，避免用内存旧列表覆盖掉实时保存的改动）
+  Future<void> removeProxyConfigByName(String name) async {
+    if (name.isEmpty) return;
+    final list = (await readProxyConfig()) ?? <Map<String, dynamic>>[];
+    list.removeWhere((e) => e['proxyName'] == name);
+    await deleteProxyConfig(list);
   }
 
   /// 把配置文件读成字节（备份用，交给系统"保存文件"对话框写出）

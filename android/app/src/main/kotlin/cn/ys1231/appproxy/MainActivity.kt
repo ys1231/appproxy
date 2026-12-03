@@ -126,13 +126,17 @@ class MainActivity : FlutterActivity() {
      *（用户可能是在系统的 VPN 设置里关掉、或系统回收了服务，UI 需要同步）。
      * 这是**原 VPN 链路**的行为，eBPF 引擎走的是另一条通道（见 EbpfChannelHandler）。
      */
+    /** 看门狗线程（每次启动只留一个） */
+    private var vpnWatchdogThread: Thread? = null
+
     private fun startVpnService() {
         Log.d(TAG, "startVpnService: ${currentProxy.toString()}")
         iyueVpnService?.startVpnService(currentProxy!!)
         vpnController?.setVpnConfig(currentProxy!!)
 
-        // 检测VPN服务是否停止 通知 Flutter 更新 ui
-        Thread {
+        // 检测VPN服务是否停止 通知 Flutter 更新 ui；重复启动先打断旧线程，只留一个看门狗
+        vpnWatchdogThread?.interrupt()
+        vpnWatchdogThread = Thread {
             Log.d(TAG, "check iyueVpnService isRunning: " + iyueVpnService?.isRunning())
             while (true) {
 
@@ -145,7 +149,7 @@ class MainActivity : FlutterActivity() {
                     break
                 }
             }
-        }.start()
+        }.also { it.start() }
     }
 
     /** 停止 tun2socks(VPN) 引擎（关闭 TUN、停引擎，见 IyueVPNService.stopVpnService） */

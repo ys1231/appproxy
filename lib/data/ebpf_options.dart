@@ -211,7 +211,8 @@ class EbpfAdvancedOptions {
   Map<String, dynamic> buildLocalExtras() {
     final local = <String, dynamic>{};
     if (ipv6 == 'off') local['ipv6'] = false;
-    if (bypassPrivate == 'off') local['bypass_private_address'] = false;
+    // 始终显式写出：默认开 → true，生成文件里可直接看到该 key 和生效值
+    local['bypass_private_address'] = bypassPrivate != 'off';
     if (bypassPorts.isNotEmpty) {
       final singles = <int>[];
       final ranges = <String>[];
@@ -331,7 +332,9 @@ class EbpfAdvancedOptions {
   /// 必须有 server：调用方负责保证 dns 段里一定有 local 服务器（默认档有；自定义档用户
   /// 没选 local 时自动补一台），所以这里恒写 'dns-local'。
   Map<String, dynamic> buildRouteExtras(String outboundTag) {
-    final needsBootstrap = dnsRoute == 'proxy' || hasProxiedDomainServer(dnsServers);
+    // dns_mode=off 时 dns 段整个省略，dns-local 不存在，不能再引用它
+    final needsBootstrap =
+        capturesDns && (dnsRoute == 'proxy' || hasProxiedDomainServer(dnsServers));
     if (!needsBootstrap) return const {};
     final resolver = <String, dynamic>{'server': 'dns-local'};
     if (dnsRoute == 'proxy') {

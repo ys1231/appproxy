@@ -35,8 +35,12 @@ class VpnServiceController(
         var isChange = false
         for (key in config.keys) {
             if (fields.contains(key)) {
-                currentProxy!![key] = config[key]!!
-                isChange = true
+                // 值真的变了才算变更：否则相同参数也重启 VPN
+                val newValue = config[key]
+                if (currentProxy!![key] != newValue) {
+                    currentProxy!![key] = newValue!!
+                    isChange = true
+                }
             }
         }
         return isChange

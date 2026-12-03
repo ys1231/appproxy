@@ -123,7 +123,13 @@ class IyueVPNService : VpnService() {
             .setMtu(1500)
 //            .addDnsServer("192.168.10.1")
             .setSession(packageName)
-        val allowedApps = jsonToList(data["appProxyPackageList"].toString())
+        // Flutter 传 JSON 字符串、MCP 传 List<String>，统一转 JSON 字符串再解析
+        val rawApps = data["appProxyPackageList"]
+        val appListJson = when (rawApps) {
+            is List<*> -> Gson().toJson(rawApps)
+            else -> rawApps?.toString() ?: "[]"
+        }
+        val allowedApps = jsonToList(appListJson)
         if(allowedApps.isEmpty()){
             builder.addDisallowedApplication(packageName)
         }else{
@@ -198,6 +204,20 @@ class IyueVPNService : VpnService() {
     private fun jsonToList(jsonString: String): List<String> {
         val gson = Gson()
         return gson.fromJson(jsonString, Array<String>::class.java).toList()
+    }
+
+    /** 系统侧撤销 VPN（系统设置里关掉/其它 VPN 抢占）时复位状态，
+        看门狗线程轮询 isRunning 后通知 Flutter 关掉开关。 */
+    override fun onRevoke() {
+        Log.d(TAG, "onRevoke: 系统侧撤销 VPN，复位运行状态")
+        isRunning = false
+        try {
+            vpnInterface?.close()
+        } catch (e: Exception) {
+            Log.e(TAG, "onRevoke close: ${e.message}")
+        }
+        vpnInterface = null
+        stopForeground(STOP_FOREGROUND_REMOVE)
     }
 
     /** 外部解绑时停止 VPN，避免留下没人管的 TUN */

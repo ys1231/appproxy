@@ -54,8 +54,9 @@ import 'package:appproxy/data/ebpf_options.dart' show EbpfAdvancedOptions;
 ///                                ebpfHttpUdpAction/ebpfCustomJson）
 ///
 /// 【贯穿原则：不写进配置 = sing-box 默认值生效】
-/// 只写用户显式选择的值；sing-box 默认就合理的字段（ipv6=true、bypass_private=true、
-/// udp_timeout=5m）一律不写，二进制升级改默认值时 app 不会被旧固化行为绑死。
+/// 只写用户显式选择的值；sing-box 默认就合理的字段（ipv6=true、udp_timeout=5m）
+/// 一律不写，二进制升级改默认值时 app 不会被旧固化行为绑死。
+/// 例外：bypass_private_address 始终显式写出（默认开 → true）。
 ///
 /// 说明：以上 ebpf* 键由「编辑配置」页写入 proxyConfig.json（跟随备份/恢复）；
 /// 旧配置没有这些键时全部回落默认值（空 = 自动），行为与旧版兼容（且 DNS 从

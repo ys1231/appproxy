@@ -1,18 +1,20 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:appproxy/data/common.dart';
 import 'package:appproxy/data/ebpf_options.dart';
 import 'package:appproxy/data/ebpf_proxy_data.dart';
+import 'package:appproxy/data/proxy_config_data.dart';
 import 'package:appproxy/events/debounce.dart';
 import 'package:appproxy/generated/l10n.dart';
 import 'package:appproxy/ui/ebpf_options_page.dart';
 import 'package:flutter/material.dart';
 
+/// 添加/修改代理配置表单：无保存按钮，修改即实时写入 proxyConfig.json。
+/// 编辑态按名称覆盖写；新增态填齐必填项后自动创建条目，改名迁移旧条目。
 class AddProxyWidget extends StatefulWidget {
-  AddProxyWidget({super.key, required this.onDataFetched, required this.onData});
+  AddProxyWidget({super.key, required this.onData});
 
-  // 定义一个回调，用于处理读取到的数据
-  final Function(Map<String, dynamic>, {bool isAdd}) onDataFetched;
   Map<String, dynamic> onData = {};
 
   /// 创建 State
@@ -20,25 +22,16 @@ class AddProxyWidget extends StatefulWidget {
   State<AddProxyWidget> createState() => _AddProxyWidgetState();
 }
 
-// 定义全局函数用于校验Map中所有字符串类型的值
-bool isNullOrEmpty(Map<String, String> map) {
-  if (map.isEmpty) {
-    return true;
-  }
-  for (var key in map.keys) {
-    if (key == "proxyUser" || key == "proxyPass") {
-      continue;
-    }
-    if (map[key] == null || map[key]!.isEmpty) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
 class _AddProxyWidgetState extends State<AddProxyWidget> {
-  var proxyConfig = <String, String>{};
+  // ---- 实时保存 ----
+  final ProxyConfigData _proxyConfigData = ProxyConfigData();
+  static const _persistDelay = Duration(milliseconds: 400);
+  Timer? _persistTimer;
+  bool _dirty = false;
+  bool _popping = false;
+  String _persistedName = ''; // 新增态已建条目的名称
+  Future<void> _writeChain = Future.value(); // 串行写盘，防读-改-写交错
+
   final TextEditingController _controller_proxyName = TextEditingController();
   final TextEditingController _controller_proxyType = TextEditingController();
   final TextEditingController _controller_proxyHost = TextEditingController();
@@ -56,6 +49,7 @@ class _AddProxyWidgetState extends State<AddProxyWidget> {
   // 按配置名记录），不写进 proxyConfig.json —— 这样备份/恢复代理配置不会把引擎标记带到别的设备。
   // 是否可点由本机检测结果（原生 support.json 缓存）决定：打开页面时读缓存，不跑 root 命令（秒开）。
   bool _ebpfEnabled = false;
+  bool _ebpfTouched = false; // 用户动过开关后，加载结果不回写覆盖
   EbpfSupportStatus _ebpfSupport = const EbpfSupportStatus();
   bool _ebpfSupportLoaded = false;
 
@@ -77,6 +71,9 @@ class _AddProxyWidgetState extends State<AddProxyWidget> {
   @override
   void initState() {
     super.initState();
+    _persistedName = widget.onData.isNotEmpty
+        ? (widget.onData['proxyName'] ?? '').toString()
+        : '';
 
     if (widget.onData.isNotEmpty) {
       _controller_proxyName.text = widget.onData['proxyName'];
@@ -115,9 +112,13 @@ class _AddProxyWidgetState extends State<AddProxyWidget> {
       if (!mounted) return;
       setState(() {
         _ebpfSupport = support;
-        _ebpfEnabled = profiles.contains(widget.onData['proxyName']);
+        if (!_ebpfTouched) {
+          _ebpfEnabled = profiles.contains(widget.onData['proxyName']);
+        }
         _ebpfSupportLoaded = true;
       });
+      // 加载期间的落盘可能用了未解析的默认值，补写覆盖
+      _schedulePersist();
     } catch (e) {
       debugPrint("_loadEbpfState: $e");
       if (mounted) {
@@ -153,92 +154,119 @@ class _AddProxyWidgetState extends State<AddProxyWidget> {
     return plane;
   }
 
-  /// 释放：销毁输入防抖计时器
+  /// 释放：销毁输入防抖计时器；未落盘改动兜底写出
   @override
   void dispose() {
-    super.dispose();
+    _persistTimer?.cancel();
+    // 兜底写盘读控制器文本，必须在控制器释放之前
+    if (_dirty) _persist();
     _debounce.dispose();
+    _controller_proxyName.dispose();
+    _controller_proxyType.dispose();
+    _controller_proxyHost.dispose();
+    _controller_proxyPort.dispose();
+    _controller_proxyUser.dispose();
+    _controller_proxyPass.dispose();
+    super.dispose();
+  }
+
+  /// 组装当前表单为配置条目；必填缺失或 type/port 非法返回 null（不落盘）
+  Map<String, dynamic>? _buildConfigMap() {
+    final config = <String, String>{
+      'proxyName': _controller_proxyName.text,
+      'proxyType': _controller_proxyType.text.trim().toLowerCase(),
+      'proxyHost': _controller_proxyHost.text.trim(),
+      'proxyPort': _controller_proxyPort.text.trim(),
+    };
+    if (config.values.any((v) => v.isEmpty)) return null;
+    final port = int.tryParse(config['proxyPort']!);
+    final typeOk =
+        config['proxyType'] == 'http' || config['proxyType'] == 'socks5';
+    if (!typeOk || port == null || port < 1 || port > 65535) return null;
+    config['proxyUser'] = _controller_proxyUser.text;
+    config['proxyPass'] = _controller_proxyPass.text;
+    final result = <String, dynamic>{...config};
+    result['ebpfDataPlane'] = _effectiveDataPlane;
+    result['ebpfNetwork'] = _ebpfNetwork;
+    result.addAll(_ebpfAdvanced.toProxyConfigEntries());
+    return result;
+  }
+
+  /// 实时写盘：编辑态按名称覆盖；新增态必填齐全才建条目，改名同一次写盘迁移，
+  /// 名称清空删除已建条目；引擎标记同步写设置侧。
+  Future<void> _persistNow() async {
+    _dirty = false;
+    final name = _controller_proxyName.text;
+    final isEdit = widget.onData.isNotEmpty;
+    final map = _buildConfigMap();
+
+    if (!isEdit) {
+      if (name.isEmpty) {
+        if (_persistedName.isNotEmpty) {
+          await AppSetings.setEbpfProfile(_persistedName, false);
+          await _proxyConfigData.removeProxyConfigByName(_persistedName);
+          _persistedName = '';
+        }
+        return;
+      }
+      if (map == null) return; // 必填未齐：不建条目
+      final renameFrom = _persistedName.isNotEmpty && _persistedName != name
+          ? _persistedName
+          : null;
+      if (renameFrom != null) {
+        await AppSetings.setEbpfProfile(renameFrom, false);
+      }
+      await _proxyConfigData.upsertProxyConfig(map, removeName: renameFrom);
+      _persistedName = name;
+      await AppSetings.setEbpfProfile(name, _ebpfEnabled);
+      return;
+    }
+
+    await AppSetings.setEbpfProfile(name, _ebpfEnabled);
+    if (map == null) return;
+    await _proxyConfigData.upsertProxyConfig(map);
+  }
+
+  void _schedulePersist() {
+    _dirty = true;
+    _persistTimer?.cancel();
+    _persistTimer = Timer(_persistDelay, () => _persist());
+  }
+
+  void _persist() {
+    _writeChain = _writeChain
+        .then((_) => _persistNow())
+        .catchError((Object e) {
+      _dirty = true; // 写盘失败恢复脏标记，dispose 兜底再试一次
+      debugPrint('addproxy persist failed: $e');
+    });
+  }
+
+  /// 返回前同步落盘再 pop，保证列表页重读时拿到最新内容
+  Future<void> _flushBeforePop() async {
+    if (_popping) return;
+    _popping = true;
+    _persistTimer?.cancel();
+    if (_dirty) _persist();
+    await _writeChain;
+    if (mounted) Navigator.of(context).pop();
   }
 
   /// 构建表单：名称 → 类型 → 地址 → 端口 → 账号/密码 → eBPF 开关
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) async {
+        if (didPop) return;
+        await _flushBeforePop();
+      },
+      child: Scaffold(
         appBar: AppBar(
           title: Text(
               isDefaultTitle ? S.of(context).text_add_proxy : S.of(context).text_modify_config),
           // backgroundColor: const Color.fromRGBO(142, 0, 244, 1.0),
           backgroundColor: Theme.of(context).primaryColor,
-          actions: [
-            IconButton(
-              padding: const EdgeInsets.only(right: 20.0),
-              icon: const Icon(Icons.save),
-              onPressed: () async {
-                // 名称不做 trim：编辑态用它匹配原配置，改掉首尾空格会导致匹配不到
-                proxyConfig['proxyName'] = _controller_proxyName.text;
-                proxyConfig['proxyType'] = _controller_proxyType.text.trim().toLowerCase();
-                proxyConfig['proxyHost'] = _controller_proxyHost.text.trim();
-                proxyConfig['proxyPort'] = _controller_proxyPort.text.trim();
-                if (isNullOrEmpty(proxyConfig)) {
-                  debugPrint("proxyConfig:$proxyConfig");
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                      content: Text(S.of(context).text_check_parameters),
-                      backgroundColor: Colors.purple.withValues(alpha: 0.4)));
-                  return;
-                }
-                // 类型/端口严格校验：只接受 http / socks5，端口必须是 1-65535 的整数
-                //（生成器还会再校验一次；这里提前拦，避免保存一份启动必失败的配置）
-                final port = int.tryParse(proxyConfig['proxyPort']!);
-                final typeOk =
-                    proxyConfig['proxyType'] == 'http' || proxyConfig['proxyType'] == 'socks5';
-                if (!typeOk || port == null || port < 1 || port > 65535) {
-                  debugPrint('addproxy save invalid: '
-                      'type=${proxyConfig['proxyType']} port=${proxyConfig['proxyPort']}');
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                      content: Text(S.of(context).text_check_parameters),
-                      backgroundColor: Colors.purple.withValues(alpha: 0.4)));
-                  return;
-                }
-                // 这俩可以为空
-                proxyConfig['proxyUser'] = _controller_proxyUser.text;
-                proxyConfig['proxyPass'] = _controller_proxyPass.text;
-                // eBPF 可调项（流量策略，**跟随备份/恢复**，所以写进 proxyConfig.json；
-                // 只有「这条配置是否走 eBPF」的开关标记存设置侧，见上面注释）
-                // 数据面：保存实际生效值（空值已按本机能力解析）
-                proxyConfig['ebpfDataPlane'] = _effectiveDataPlane;
-                // 网络：未手动选择时保存空串（自动），不要写按类型推导的显式值
-                proxyConfig['ebpfNetwork'] = _ebpfNetwork;
-                // 高级选项：只写有内容的键（空 = 自动 = 不存），保持配置最小化；
-                // 自定义 JSON 非法时提前拦截（生成器会再校验一次，这里给用户即时反馈）
-                final customJson = _ebpfAdvanced.customJson.trim();
-                if (customJson.isNotEmpty) {
-                  try {
-                    _ebpfAdvanced.parseCustomOverride();
-                  } on FormatException {
-                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                        content: Text(S.of(context).ebpf_adv_json_invalid),
-                        backgroundColor: Colors.purple.withValues(alpha: 0.4)));
-                    return;
-                  }
-                }
-                proxyConfig.addAll(_ebpfAdvanced.toProxyConfigEntries());
-                debugPrint('addproxy save: name=${_controller_proxyName.text} '
-                    'type=${_controller_proxyType.text} ebpfEnabled=$_ebpfEnabled '
-                    'dataPlane=$_effectiveDataPlane '
-                    'network=${_ebpfNetwork.isEmpty ? "auto($_effectiveNetwork)" : _ebpfNetwork}');
-                // 引擎标记存设置侧（不写入 proxyConfig.json，避免跟随备份/恢复）。
-                // 必须 await：列表页返回后会立刻读这个值刷新徽标，不 await 会读到旧值（竞态）。
-                await AppSetings.setEbpfProfile(_controller_proxyName.text, _ebpfEnabled);
-                if (!mounted) return;
-                if (widget.onData.isNotEmpty) {
-                  widget.onDataFetched(proxyConfig, isAdd: true);
-                } else {
-                  widget.onDataFetched(proxyConfig);
-                }
-                Navigator.pop(context);
-              },
-            )
-          ],
         ),
         body: Container(
             color: Theme.of(context).canvasColor,
@@ -257,6 +285,7 @@ class _AddProxyWidgetState extends State<AddProxyWidget> {
                         labelText: S.of(context).text_config_name,
                         border: const OutlineInputBorder(),
                       ),
+                      onChanged: (_) => _schedulePersist(),
                       onTap: () {
                         if (widget.onData.isNotEmpty) {
                           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -267,6 +296,7 @@ class _AddProxyWidgetState extends State<AddProxyWidget> {
                   const SizedBox(height: 20.0),
                   ProxyType(
                     controller: _controller_proxyType,
+                    onChanged: _schedulePersist,
                   ),
                   const SizedBox(height: 20.0),
                   TextField(
@@ -283,6 +313,7 @@ class _AddProxyWidgetState extends State<AddProxyWidget> {
                       //       value.substring(0, value.length - 1);
                       // }
                       _debounce.call(context, checkConnect);
+                      _schedulePersist();
                     },
                   ),
                   const SizedBox(height: 20.0),
@@ -298,6 +329,7 @@ class _AddProxyWidgetState extends State<AddProxyWidget> {
                         _controller_proxyPort.text = value.substring(0, value.length - 1);
                       }
                       _debounce.call(context, checkConnect);
+                      _schedulePersist();
                     },
                   ),
                   const SizedBox(height: 20.0),
@@ -307,6 +339,7 @@ class _AddProxyWidgetState extends State<AddProxyWidget> {
                       labelText: S.of(context).text_proxy_username,
                       border: const OutlineInputBorder(),
                     ),
+                    onChanged: (_) => _schedulePersist(),
                   ),
                   const SizedBox(height: 20.0),
                   TextField(
@@ -323,12 +356,14 @@ class _AddProxyWidgetState extends State<AddProxyWidget> {
                       // 输入框的边框样式
                       border: const OutlineInputBorder(),
                     ),
+                    onChanged: (_) => _schedulePersist(),
                   ),
                   const SizedBox(height: 20.0),
                   _buildEbpfSwitch(context),
                 ],
               ),
-            )));
+            )))
+    );
   }
 
   /// eBPF 透明代理开关（root）。
@@ -372,7 +407,9 @@ class _AddProxyWidgetState extends State<AddProxyWidget> {
                       ? (bool value) {
                           setState(() {
                             _ebpfEnabled = value;
+                            _ebpfTouched = true;
                           });
+                          _schedulePersist();
                         }
                       : null,
                 ),
@@ -411,7 +448,10 @@ class _AddProxyWidgetState extends State<AddProxyWidget> {
                 if (!_ebpfSupport.cgroup) 'cgroup',
                 if (!_ebpfSupport.socketAssign) 'socket_assign',
               },
-              onChanged: (v) => setState(() => _ebpfDataPlane = v),
+              onChanged: (v) {
+                setState(() => _ebpfDataPlane = v);
+                _schedulePersist();
+              },
             ),
             _ebpfOptionRow(
               label: S.of(context).ebpf_opt_network,
@@ -421,7 +461,10 @@ class _AddProxyWidgetState extends State<AddProxyWidget> {
                 'tcp': S.of(context).ebpf_opt_network_tcp,
                 'udp': S.of(context).ebpf_opt_network_udp,
               },
-              onChanged: (v) => setState(() => _ebpfNetwork = v),
+              onChanged: (v) {
+                setState(() => _ebpfNetwork = v);
+                _schedulePersist();
+              },
             ),
             _ebpfAdvancedEntry(context),
           ],
@@ -435,20 +478,20 @@ class _AddProxyWidgetState extends State<AddProxyWidget> {
   Widget _ebpfAdvancedEntry(BuildContext context) {
     final s = S.of(context);
     return InkWell(
-      onTap: () async {
-        final result = await Navigator.push<EbpfAdvancedOptions>(
+      onTap: () {
+        Navigator.push<EbpfAdvancedOptions>(
           context,
           MaterialPageRoute(
             builder: (_) => EbpfAdvancedOptionsPage(
               initial: _ebpfAdvanced,
               proxyType: _controller_proxyType.text,
+              onChanged: (updated) {
+                setState(() => _ebpfAdvanced = updated);
+                _schedulePersist();
+              },
             ),
           ),
         );
-        if (result != null) {
-          setState(() => _ebpfAdvanced = result);
-          debugPrint('addproxy: 高级选项已更新 default=${result.isAllDefault}');
-        }
       },
       child: Padding(
         padding: const EdgeInsets.fromLTRB(10.0, 4.0, 10.0, 6.0),
@@ -545,9 +588,10 @@ class _AddProxyWidgetState extends State<AddProxyWidget> {
 }
 
 class ProxyType extends StatefulWidget {
-  const ProxyType({super.key, required this.controller});
+  const ProxyType({super.key, required this.controller, this.onChanged});
 
   final TextEditingController controller;
+  final VoidCallback? onChanged;
 
   /// 创建 State
   @override
@@ -585,6 +629,7 @@ class _ProxyTypeState extends State<ProxyType> {
       enableSearch: false,
       // 菜单标签
       label: Text(S.of(context).text_proxy_type),
+      onSelected: (_) => widget.onChanged?.call(),
       // 生成下拉菜单项的列表
       dropdownMenuEntries: proxyItem.values.map<DropdownMenuEntry<proxyItem>>((proxyItem item) {
         // 为每个proxyItem生成一个DropdownMenuEntry
