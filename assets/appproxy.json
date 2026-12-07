@@ -1,7 +1,7 @@
 {
-  "VersionName": "v0.3.3",
-  "ModifyContent": "\r\n- 取消保存按钮：配置页与 eBPF 高级选项修改实时保存（新增配置填齐必填项自动创建）\n- eBPF 生成配置显式写出 bypass_private_address 生效值\n- 修复：dns_mode=off 启动失败、未打开 App 配置页即启动导致全机接管、MCP 切换引擎双引擎并存、系统设置关 VPN 后状态不复位、MCP 查询明文回显账号密码、删除运行中配置不停引擎\n- 优化：语言/主题重启保持、开关与错误提示恢复可见、切回首页刷新 eBPF 徽标\n- 备份恢复改为增量合并：同名覆盖、备份新增追加、本地独有保留",
-  "DownloadUrl": "https://pfile.ys1231.cn/modules/appproxy/"
+  "VersionName": "v0.3.4",
+  "ModifyContent": "\r\n - 更新域名涉及更新检测以及ebpf二进制下载",
+  "DownloadUrl": "https://pfile.ys1231.dpdns.org/modules/appproxy/"
 }
 
 

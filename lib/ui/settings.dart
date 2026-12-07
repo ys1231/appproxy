@@ -90,8 +90,8 @@ class _AppSettingsState extends State<AppSettings> {
             Container(
               alignment: Alignment.centerLeft,
               padding: const EdgeInsets.only(left: 10.0, top: 10.0),
-              child:
-                  Text(S.of(context).text_theme, style: const TextStyle(color: Colors.lightBlue)),
+              child: Text(S.of(context).text_theme,
+                  style: const TextStyle(color: Colors.lightBlue)),
             ),
             GestureDetector(
               child: Card(
@@ -112,9 +112,13 @@ class _AppSettingsState extends State<AppSettings> {
                                 debugPrint('isEnableDarkMode:$newValue');
                                 AppSetings.setEnableDarkMode(newValue);
                                 if (_isEnableDarkMode) {
-                                  context.read<ThemeBloc>().add(SetThemeEvent(ThemeMode.dark));
+                                  context
+                                      .read<ThemeBloc>()
+                                      .add(SetThemeEvent(ThemeMode.dark));
                                 } else {
-                                  context.read<ThemeBloc>().add(SetThemeEvent(ThemeMode.light));
+                                  context
+                                      .read<ThemeBloc>()
+                                      .add(SetThemeEvent(ThemeMode.light));
                                 }
                               });
                             })
@@ -126,9 +130,13 @@ class _AppSettingsState extends State<AppSettings> {
                   debugPrint('isEnableDarkMode:$_isEnableDarkMode');
                   AppSetings.setEnableDarkMode(_isEnableDarkMode);
                   if (_isEnableDarkMode) {
-                    context.read<ThemeBloc>().add(SetThemeEvent(ThemeMode.dark));
+                    context
+                        .read<ThemeBloc>()
+                        .add(SetThemeEvent(ThemeMode.dark));
                   } else {
-                    context.read<ThemeBloc>().add(SetThemeEvent(ThemeMode.light));
+                    context
+                        .read<ThemeBloc>()
+                        .add(SetThemeEvent(ThemeMode.light));
                   }
                 });
               },
@@ -147,7 +155,9 @@ class _AppSettingsState extends State<AppSettings> {
                   height: 50.0,
                   child: Row(
                     children: [
-                      Align(alignment: Alignment.centerLeft, child: Text(S.of(context).text_cn_en)),
+                      Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(S.of(context).text_cn_en)),
                       const Spacer(),
                       Switch(
                           value: _isSwitchZh,
@@ -155,13 +165,11 @@ class _AppSettingsState extends State<AppSettings> {
                             _isSwitchZh = newValue;
                             AppSetings.setCnOrEn(newValue);
                             if (newValue) {
-                              context
-                                  .read<LanguageBloc>()
-                                  .add(SetLanguageEvent(const Locale('zh', 'CN')));
+                              context.read<LanguageBloc>().add(
+                                  SetLanguageEvent(const Locale('zh', 'CN')));
                             } else {
-                              context
-                                  .read<LanguageBloc>()
-                                  .add(SetLanguageEvent(const Locale('en', 'US')));
+                              context.read<LanguageBloc>().add(
+                                  SetLanguageEvent(const Locale('en', 'US')));
                             }
                           })
                     ],
@@ -174,9 +182,13 @@ class _AppSettingsState extends State<AppSettings> {
                   // 行点击与 Switch 一样要落盘，否则重启回退
                   AppSetings.setCnOrEn(_isSwitchZh);
                   if (_isSwitchZh) {
-                    context.read<LanguageBloc>().add(SetLanguageEvent(const Locale('zh', 'CN')));
+                    context
+                        .read<LanguageBloc>()
+                        .add(SetLanguageEvent(const Locale('zh', 'CN')));
                   } else {
-                    context.read<LanguageBloc>().add(SetLanguageEvent(const Locale('en', 'US')));
+                    context
+                        .read<LanguageBloc>()
+                        .add(SetLanguageEvent(const Locale('en', 'US')));
                   }
                   debugPrint('isSwitchZh:$_isSwitchZh');
                 });
@@ -185,7 +197,8 @@ class _AppSettingsState extends State<AppSettings> {
             Container(
               alignment: Alignment.centerLeft,
               padding: const EdgeInsets.only(left: 10.0, top: 10.0),
-              child: const Text("MCP 服务", style: TextStyle(color: Colors.lightBlue)),
+              child: const Text("MCP 服务",
+                  style: TextStyle(color: Colors.lightBlue)),
             ),
             GestureDetector(
               child: Card(
@@ -199,8 +212,8 @@ class _AppSettingsState extends State<AppSettings> {
                       flex: 1,
                       child: Align(
                           alignment: Alignment.centerLeft,
-                          child:
-                              Text(S.of(context).mcp_switch_text, overflow: TextOverflow.ellipsis)),
+                          child: Text(S.of(context).mcp_switch_text,
+                              overflow: TextOverflow.ellipsis)),
                     ),
                     Switch(
                         value: _isMcpServer,
@@ -255,11 +268,16 @@ class _AppSettingsState extends State<AppSettings> {
                             child: TextButton(
                                 onPressed: () {
                                   // 非法端口不弹未捕获异常，提示后留在弹窗里让用户改
-                                  final port = int.tryParse(portController.text);
-                                  if (port == null || port < 1 || port > 65535) {
+                                  final port =
+                                      int.tryParse(portController.text);
+                                  if (port == null ||
+                                      port < 1 ||
+                                      port > 65535) {
                                     sMsg.showSnackBar(SnackBar(
-                                        content: Text('MCP PORT: ${portController.text} 无效（1-65535）'),
-                                        backgroundColor: Colors.purple.withValues(alpha: 0.4)));
+                                        content: Text(
+                                            'MCP PORT: ${portController.text} 无效（1-65535）'),
+                                        backgroundColor: Colors.purple
+                                            .withValues(alpha: 0.4)));
                                     return;
                                   }
                                   var auth = passController.text;
@@ -271,16 +289,19 @@ class _AppSettingsState extends State<AppSettings> {
                                       authToken = auth;
                                       AppSetings.setMcpPort(port);
                                       AppSetings.setAuthToken(auth);
-                                      platform.invokeMethod('updateMcpServerConfig', [port, auth]);
+                                      platform.invokeMethod(
+                                          'updateMcpServerConfig',
+                                          [port, auth]);
                                       sMsg.showSnackBar(SnackBar(
-                                          content: Text('MCP PORT: $mcpPort AUTH: $authToken'),
+                                          content: Text(
+                                              'MCP PORT: $mcpPort AUTH: $authToken'),
                                           backgroundColor: Colors.greenAccent));
                                     });
                                   }
                                   Navigator.of(context).pop();
                                 },
-                                child:
-                                    Text(S.of(context).ok, style: const TextStyle(fontSize: 16.0))),
+                                child: Text(S.of(context).ok,
+                                    style: const TextStyle(fontSize: 16.0))),
                           )
                         ],
                       );
@@ -308,7 +329,8 @@ class _AppSettingsState extends State<AppSettings> {
                       Switch(
                           value: _isCheckUpdate,
                           onChanged: (bool newValue) {
-                            debugPrint('${S.of(context).text_check_update}:$newValue');
+                            debugPrint(
+                                '${S.of(context).text_check_update}:$newValue');
                             setState(() {
                               _isCheckUpdate = newValue;
                               AppSetings.setCheckUpdate(newValue);
@@ -371,7 +393,8 @@ class _AppSettingsState extends State<AppSettings> {
             Container(
               alignment: Alignment.centerLeft,
               padding: const EdgeInsets.only(left: 10.0, top: 10.0),
-              child: Text(S.of(context).ebpf_section_title, style: const TextStyle(color: Colors.lightBlue)),
+              child: Text(S.of(context).ebpf_section_title,
+                  style: const TextStyle(color: Colors.lightBlue)),
             ),
             GestureDetector(
               child: Card(
@@ -400,7 +423,8 @@ class _AppSettingsState extends State<AppSettings> {
             Container(
               alignment: Alignment.centerLeft,
               padding: const EdgeInsets.only(left: 10.0, top: 10.0),
-              child: Text(S.of(context).text_backuprestore, style: const TextStyle(color: Colors.lightBlue)),
+              child: Text(S.of(context).text_backuprestore,
+                  style: const TextStyle(color: Colors.lightBlue)),
             ),
             Card(
               child: Container(
@@ -411,16 +435,18 @@ class _AppSettingsState extends State<AppSettings> {
                 height: 50.0,
                 child: Row(
                   children: [
-                    Align(alignment: Alignment.centerLeft, child: Text(S.of(context).overwrite_existing_config)),
+                    Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(S.of(context).overwrite_existing_config)),
                     // Expanded 让"备份"按钮占据剩余宽度的一半，
                     // 图标与文字在按钮内水平居中，与设置列表风格保持一致
                     Expanded(
                       child: TextButton.icon(
                         style: TextButton.styleFrom(
-                          // TextButton 文字/图标默认使用主题 primary 紫色，
-                          // 这里改为正文颜色，与上方普通 Text 设置项保持一致
-                          // foregroundColor: Theme.of(context).textTheme.bodyMedium?.color,
-                        ),
+                            // TextButton 文字/图标默认使用主题 primary 紫色，
+                            // 这里改为正文颜色，与上方普通 Text 设置项保持一致
+                            // foregroundColor: Theme.of(context).textTheme.bodyMedium?.color,
+                            ),
                         // 使用 outlined 风格图标，视觉上更轻量、更符合设置项样式
                         icon: const Icon(Icons.backup_outlined),
                         label: Text(S.of(context).text_backup),
@@ -430,12 +456,13 @@ class _AppSettingsState extends State<AppSettings> {
                               'appproxy_backup_${DateTime.now().millisecondsSinceEpoch}.json';
                           final bytes = await _proxyConfigData.toBytes();
                           if (bytes.isNotEmpty) {
-                            final path = FilePicker.saveFile(fileName: fileName, bytes: bytes);
+                            final path = FilePicker.saveFile(
+                                fileName: fileName, bytes: bytes);
                             debugPrint("备份文件路径: $path");
-                          }else{
+                          } else {
                             debugPrint("备份失败, 配置文件为空");
-                            ScaffoldMessenger.of(context)
-                                .showSnackBar(SnackBar(content: Text(S.of(context).backup_failed)));
+                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                                content: Text(S.of(context).backup_failed)));
                           }
                         },
                       ),
@@ -447,9 +474,9 @@ class _AppSettingsState extends State<AppSettings> {
                     Expanded(
                       child: TextButton.icon(
                         style: TextButton.styleFrom(
-                          // 同样改为正文颜色，保证"备份/还原"两侧颜色一致
-                          // foregroundColor: Theme.of(context).textTheme.bodyMedium?.color,
-                        ),
+                            // 同样改为正文颜色，保证"备份/还原"两侧颜色一致
+                            // foregroundColor: Theme.of(context).textTheme.bodyMedium?.color,
+                            ),
                         icon: const Icon(Icons.restore_outlined),
                         label: Text(S.of(context).text_restore),
                         onPressed: () async {
@@ -458,15 +485,20 @@ class _AppSettingsState extends State<AppSettings> {
                               allowedExtensions: ['json']);
                           if (file != null) {
                             // 还原配置文件
-                            var state = await _proxyConfigData.fromBytes(await file.readAsBytes());
+                            var state = await _proxyConfigData
+                                .fromBytes(await file.readAsBytes());
                             if (state) {
                               if (!mounted) return;
                               context.read<RestoreCubit>().increment();
-                              ScaffoldMessenger.of(context)
-                                  .showSnackBar(SnackBar(content: Text(S.of(context).restore_success)));
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                      content:
+                                          Text(S.of(context).restore_success)));
                             } else {
-                              ScaffoldMessenger.of(context)
-                                  .showSnackBar(SnackBar(content: Text(S.of(context).restore_failed)));
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                      content:
+                                          Text(S.of(context).restore_failed)));
                             }
                           } else {
                             debugPrint("还原失败, 未选择文件");
@@ -481,8 +513,8 @@ class _AppSettingsState extends State<AppSettings> {
             Container(
               alignment: Alignment.centerLeft,
               padding: const EdgeInsets.only(left: 10.0, top: 10.0),
-              child:
-                  Text(S.of(context).text_about, style: const TextStyle(color: Colors.lightBlue)),
+              child: Text(S.of(context).text_about,
+                  style: const TextStyle(color: Colors.lightBlue)),
             ),
             GestureDetector(
               child: Card(
@@ -493,8 +525,8 @@ class _AppSettingsState extends State<AppSettings> {
                 child: Center(child: Text('${S.current.text_about} appproxy')),
               )),
               onTap: () {
-                const String buildDate =
-                    String.fromEnvironment('BUILD_DATE', defaultValue: 'unknown');
+                const String buildDate = String.fromEnvironment('BUILD_DATE',
+                    defaultValue: 'unknown');
                 // 显示当前app的信息
                 showAboutDialog(
                   context: context,
@@ -525,7 +557,6 @@ class _AppSettingsState extends State<AppSettings> {
       ),
     );
   }
-
 }
 
 Future<void> _launchUrl(_url) async {
@@ -541,8 +572,9 @@ void showUpdateDialog(BuildContext context, String version, String arch,
     {url = '', retryCount = 0}) async {
   int maxRetry = 2; // 最大重试次数
   // 获取版本信息
-  String appproxyUpdateUrl =
-      url != "" ? url : "https://pfile.ys1231.cn/modules/appproxy/appproxy.json";
+  String appproxyUpdateUrl = url != ""
+      ? url
+      : "https://pfile.ys1231.dpdns.org/modules/appproxy/appproxy.json";
   // 使用dio获取版本信息
   String versionName = "0";
   String modifyContent = "";
@@ -550,7 +582,7 @@ void showUpdateDialog(BuildContext context, String version, String arch,
   try {
     var dio = Dio();
     Response value = await dio.get(appproxyUpdateUrl);
-    if (appproxyUpdateUrl.contains('ys1231.cn')) {
+    if (appproxyUpdateUrl.contains('ys1231.dpdns.org')) {
       var data = value.data;
       // 1 普通更新 0 不更新
       versionName = data['VersionName'];
@@ -571,13 +603,15 @@ void showUpdateDialog(BuildContext context, String version, String arch,
   } catch (e) {
     if (retryCount < maxRetry) {
       retryCount++;
-      appproxyUpdateUrl = "https://api.github.com/repos/ys1231/appproxy/releases/latest";
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(S.of(context).text_get_version_info_fail)));
-      showUpdateDialog(context, version, arch, url: appproxyUpdateUrl, retryCount: retryCount);
+      appproxyUpdateUrl =
+          "https://api.github.com/repos/ys1231/appproxy/releases/latest";
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(S.of(context).text_get_version_info_fail)));
+      showUpdateDialog(context, version, arch,
+          url: appproxyUpdateUrl, retryCount: retryCount);
     } else {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(S.of(context).text_get_version_info_check_networ)));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(S.of(context).text_get_version_info_check_networ)));
       return;
     }
   }
@@ -588,9 +622,10 @@ void showUpdateDialog(BuildContext context, String version, String arch,
     if (versionName == "0") {
       return;
     }
-    debugPrint('${S.of(context).text_current_latest},current:$version,new:$versionName');
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(S.of(context).text_current_latest)));
+    debugPrint(
+        '${S.of(context).text_current_latest},current:$version,new:$versionName');
+    ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(S.of(context).text_current_latest)));
     return;
   }
   // 显示更新对话框

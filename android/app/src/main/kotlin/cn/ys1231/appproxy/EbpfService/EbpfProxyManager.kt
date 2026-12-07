@@ -54,7 +54,7 @@ class EbpfProxyManager private constructor(private val context: Context) {
         private const val TAG = "iyue->EbpfProxyManager"
 
         /** 二进制下载源（自定义下载源留空时用它） */
-        const val DEFAULT_DOWNLOAD_BASE = "https://pfile.ys1231.cn/modules/appproxy/sing-box/"
+        const val DEFAULT_DOWNLOAD_BASE = "https://pfile.ys1231.dpdns.org/modules/appproxy/sing-box/"
 
         private const val MIN_BINARY_SIZE = 5L * 1024 * 1024
         private const val ELF_MAGIC_0 = 0x7F
